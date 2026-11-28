@@ -473,7 +473,7 @@ struct CoachInterviewView: View {
         do {
             let snapshot = try store.snapshot()
             if let draft = store.planningDrafts.first(where: {
-                $0.personalization != nil && $0.decision == .pending && $0.matches(snapshot: snapshot)
+                $0.isCurrentPersonalizedDraft && $0.matches(snapshot: snapshot)
             }) {
                 draftRoute = InterviewDraftRoute(id: draft.id)
             } else if try AIKeychain.load(for: configuration) != nil {

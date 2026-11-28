@@ -27,27 +27,41 @@ extension PlannerEngine {
     ///   remaining patterns that the AI did not choose explicitly.
     public static func synthesize(input: PlanningInput, choices: [String: String] = [:],
                                   preferredExerciseIDs: [String] = []) throws -> WeeklyPlanOption {
+        try synthesize(input: input, choices: choices, preferredExerciseIDs: preferredExerciseIDs, version: profileRulesVersion)
+    }
+
+    static func synthesize(input: PlanningInput, choices: [String: String],
+                           preferredExerciseIDs: [String], version: String) throws -> WeeklyPlanOption {
         try input.validate()
+        guard version == rulesVersion || version == profileRulesVersion else {
+            throw CoreError.invalidInput("无法重现这个周计划的规则版本。")
+        }
         let pool = try candidatePool(input: input)
         for (pattern, id) in choices {
             guard let allowed = pool[pattern], allowed.contains(id) else {
                 throw CoreError.invalidInput("所选动作不在本地允许的动作范围内：\(id)。")
             }
         }
-        let chosen = choices
-        func pick(_ pattern: Pattern) throws -> String {
-            if let id = chosen[pattern.rawValue] { return id }
+        func ranked(_ pattern: Pattern) -> [String] {
             let allowed = pool[pattern.rawValue] ?? []
-            // Prefer the user's stated preferences, then keep the pool's own order (stable).
             let preferred = allowed.filter { preferredExerciseIDs.contains($0) }
-            guard let first = preferred.first ?? allowed.first else {
+            let primary = choices[pattern.rawValue].map { [$0] } ?? []
+            var result = primary
+            for id in preferred + allowed where !result.contains(id) { result.append(id) }
+            return result
+        }
+        func pick(_ pattern: Pattern) throws -> String {
+            guard let first = ranked(pattern).first else {
                 throw CoreError.invalidInput("当前条件下没有可用的\(pattern.rawValue)类动作。请补充器械或调整排除项。")
             }
             return first
         }
 
         let hasCardio = pool[Pattern.cardio.rawValue] != nil
-        let strength = strengthWeekdays(input: input, hasCardio: hasCardio)
+        let splits = version == profileRulesVersion ? splitWeekdays(input: input) : []
+        let strength = version == profileRulesVersion
+            ? personalizedStrengthWeekdays(input: input, hasCardio: hasCardio)
+            : strengthWeekdays(input: input, hasCardio: hasCardio)
         let limits = input.minutesPerSession
         var days: [PlanningDay] = []
         for weekday in 1...7 {
@@ -58,16 +72,29 @@ extension PlannerEngine {
                 continue
             }
             if let index = strength.firstIndex(of: weekday) {
-                let items = try assembledItems(input: input, index: index, pick: pick)
+                let split = splits.isEmpty ? nil : StrengthSplit(index: index)
+                let items: [PlanningItem]
+                let title: String
+                var notes = ["先用轻重量或容易控制的变式校准，保留余力，不追求力竭。",
+                             "估时含热身、所有规定休息、换动作与缓和；如实际超时，结束并保留记录。"]
+                if version == profileRulesVersion {
+                    let groups = split?.patterns ?? fittedStrengthPatterns(index: index)
+                    items = try fittedStrengthItems(input: input, groups: groups, split: split, index: index, ranked: ranked)
+                    title = split?.title ?? "基础力量 \(["A", "B", "C"][index])"
+                    if items.count < 3 {
+                        notes.append("根据已确认的可用时间、器械和动作范围，这次先安排两项主要动作。")
+                    }
+                } else {
+                    items = try assembledItems(input: input, index: index, pick: pick)
+                    title = "基础抗阻 \(["A", "B", "C"][index])"
+                }
                 let estimate = timeRange(items: items)
                 guard estimate.upper <= limits else {
                     throw CoreError.invalidInput("组合后的训练超过可用时间，请减少动作或增加时间。")
                 }
-                days.append(PlanningDay(weekday: weekday, title: "基础抗阻 \(["A", "B", "C"][index])",
+                days.append(PlanningDay(weekday: weekday, title: title,
                                         items: items, estimatedMinutesLower: estimate.lower,
-                                        estimatedMinutesUpper: estimate.upper,
-                                        notes: ["先用轻重量或容易控制的变式校准，保留余力，不追求力竭。",
-                                                "估时含热身、所有规定休息、换动作与缓和；如实际超时，结束并保留记录。"]))
+                                        estimatedMinutesUpper: estimate.upper, notes: notes))
             } else if hasCardio {
                 let id = try pick(.cardio)
                 let minutes = min(input.experience == .regular ? 30 : 15, max(5, limits - 8))
@@ -95,7 +122,9 @@ extension PlannerEngine {
         }
         var limitations = ["这是第一版校准安排，不是长期周期化结果；每周按实际表现复核。",
                            "未指定公斤数：能力未知时用轻重量或容易变式校准并记录实际结果。"]
-        if !hasCardio, strength.count < input.weekdays.count || input.goal == .endurance {
+        if version == profileRulesVersion, !hasCardio, strength.count < input.weekdays.count {
+            limitations.append("你选了 \(input.weekdays.count) 天，本次安排 \(strength.count) 次。现有动作和器械不足以安排更多训练日，剩余日期留给恢复。")
+        } else if !hasCardio, strength.count < input.weekdays.count || input.goal == .endurance {
             limitations.append(noCardioLimitation)
         }
         limitations += constraintLimitations(input: input)
@@ -103,9 +132,9 @@ extension PlannerEngine {
                                       days: days,
                                       rationale: ["动作由 AI 在本地允许范围内选择，组数、休息和时间再由本地规则复核。",
                                                   "只使用你已确认的目标、经验、器械和时间；未知项没有补猜。",
-                                                  "规则 \(rulesVersion)；目录 \(catalogVersion)；估时 \(timingVersion)。"],
+                                                  "规则 \(version)；目录 \(catalogVersion)；估时 \(timingVersion)。"],
                                       limitations: limitations,
-                                      rulesVersion: rulesVersion)
+                                      rulesVersion: version)
         try validate(option: option, input: input)
         return option
     }
@@ -113,11 +142,100 @@ extension PlannerEngine {
     /// Option id for a profile-fitted week. Kept separate from the template ids so stored plans
     /// remain distinguishable.
     public static let profileOptionID = "profile-fitted"
+    public static let profileRulesVersion = "starter-week-2"
+
+    enum StrengthSplit {
+        case upper, lower
+
+        init(index: Int) { self = index.isMultiple(of: 2) ? .upper : .lower }
+
+        var title: String { self == .upper ? "上肢与核心" : "下肢力量" }
+
+        var patterns: [Pattern] {
+            self == .upper ? [.push, .pull, .core] : [.squat, .hinge]
+        }
+    }
+
+    static func splitWeekdays(input: PlanningInput) -> [Int] {
+        guard input.weekdays.count >= 4, input.goal != .endurance, !hasCardioCandidate(input: input) else { return [] }
+        let available: (Pattern) -> Bool = { !candidates(pattern: $0, input: input, simple: false).isEmpty }
+        guard StrengthSplit.upper.patterns.filter(available).count >= 2,
+              StrengthSplit.lower.patterns.allSatisfy(available) else { return [] }
+        return Array(input.weekdays.prefix(4))
+    }
+
+    static func personalizedStrengthWeekdays(input: PlanningInput, hasCardio: Bool) -> [Int] {
+        let split = splitWeekdays(input: input)
+        if !split.isEmpty { return split }
+        guard !hasCardio, input.goal != .endurance else {
+            return strengthWeekdays(input: input, hasCardio: hasCardio)
+        }
+        // A week has seven days, so checking all subsets stays small and avoids losing a feasible
+        // day by always taking the first weekday in a run of adjacent dates.
+        let days = input.weekdays
+        var best: [Int] = []
+        for mask in 1..<(1 << days.count) {
+            let selected = days.enumerated().compactMap { (mask & (1 << $0.offset)) != 0 ? $0.element : nil }
+            guard selected.count > best.count, selected.count <= 3,
+                  zip(selected, selected.dropFirst()).allSatisfy({ left, right in right - left > 1 }),
+                  let first = selected.first, let last = selected.last, last - first < 6 else { continue }
+            best = selected
+        }
+        return best
+    }
+
+    private static func strengthPatterns(index: Int) -> [Pattern] {
+        index == 1 ? [.hinge, .push, .pull, .squat, .core] : [.squat, .push, .pull, .hinge, .core]
+    }
+
+    private static func fittedStrengthPatterns(index: Int) -> [Pattern] {
+        switch index {
+        case 0: return [.squat, .pull, .push, .core, .hinge]
+        case 1: return [.hinge, .push, .core, .pull, .squat]
+        default: return [.squat, .push, .pull, .hinge, .core]
+        }
+    }
+
+    private static func fittedStrengthItems(input: PlanningInput, groups: [Pattern], split: StrengthSplit?, index: Int,
+                                            ranked: (Pattern) -> [String]) throws -> [PlanningItem] {
+        var exercises = groups.compactMap { pattern in ranked(pattern).first.map { (pattern, $0) } }
+        if let split, exercises.count < 3 {
+            // Use at most one supplementary variant and balance which pattern gets it across the two sessions.
+            let supplementPatterns = split == .upper ? groups.filter { $0 != .core } : groups
+            let order = index < 2 ? supplementPatterns : Array(supplementPatterns.reversed())
+            for pattern in order {
+                let ids = ranked(pattern)
+                if let variant = ids.dropFirst().first {
+                    exercises.append((pattern, variant))
+                    break
+                }
+            }
+        }
+        var items: [PlanningItem] = []
+        for (pattern, id) in exercises.prefix(4) {
+            let isDuration = ExerciseCatalog.exercise(id: id)?.metric == .duration
+            let reps = input.goal == .strength || pattern == .hinge || pattern == .core ? 8 : 10
+            items.append(PlanningItem(exerciseID: id, setCount: 1, targetReps: isDuration ? nil : reps,
+                                      targetSeconds: isDuration ? 20 : nil, restSeconds: 60,
+                                      notes: ["先用能控制的轻重量或容易变式，出现疼痛或异常不适就停止相关动作。"]))
+        }
+        while items.count > 2, timeRange(items: items).upper > input.minutesPerSession { items.removeLast() }
+        guard items.count >= 2, timeRange(items: items).upper <= input.minutesPerSession else {
+            throw CoreError.invalidInput("当前时间、器械和运动限制下，未找到两项能组成力量训练的动作。")
+        }
+        guard input.experience != .returning else { return items }
+        for index in items.indices {
+            var candidate = items
+            candidate[index].setCount = 2
+            candidate[index].restSeconds = input.goal == .strength && index == 0 ? 120 : 90
+            if timeRange(items: candidate).upper <= input.minutesPerSession { items = candidate }
+        }
+        return items
+    }
 
     private static func assembledItems(input: PlanningInput, index: Int,
                                        pick: (Pattern) throws -> String) throws -> [PlanningItem] {
-        let groups: [Pattern] = index == 1 ? [.hinge, .push, .pull, .squat, .core]
-                                           : [.squat, .push, .pull, .hinge, .core]
+        let groups = strengthPatterns(index: index)
         var selected: [String] = []
         for group in groups {
             // A missing pattern is skipped rather than faked: not every equipment set can support

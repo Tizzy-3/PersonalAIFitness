@@ -28,6 +28,7 @@ struct WeeklyScheduleView: View {
     let option: WeeklyPlanOption
     let store: TrainingStore
     @Binding var weekday: Int
+    var notice: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -36,6 +37,9 @@ struct WeeklyScheduleView: View {
                 Text(option.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text("\(option.days.filter { !$0.isRestDay }.count) 个训练日")
                     .font(.subheadline).foregroundStyle(FitnessTheme.muted)
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(FitnessTheme.muted)
+                }
                 if typeSize.isAccessibilitySize {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) { dayButtons }
                 } else {

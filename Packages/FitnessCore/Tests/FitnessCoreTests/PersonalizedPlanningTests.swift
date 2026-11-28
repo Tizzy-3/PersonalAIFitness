@@ -39,9 +39,11 @@ final class PersonalizedPlanningTests: XCTestCase {
         XCTAssertTrue(draft.matches(snapshot: snapshot))
     }
 
-    func testInterviewWithNoCardioConditionsCanGenerateAndRestoreAFullWeek() throws {
+    func testFourDayFatLossInterviewWithNoCardioKeepsFourDaysAndFitsMovements() throws {
         var session = interview()
-        session.profile.weekdays.value = [1, 2, 3, 5]
+        session.profile.primaryGoal.value = .fatLoss
+        session.profile.weekdays.value = [1, 2, 5, 7]
+        session.profile.minutesPerSession.value = 25
         session.profile.equipment.value = [.bodyweight, .dumbbells, .bench]
         let snapshot = AppSnapshot(interview: session)
         let eligibility = session.planningEligibility(snapshot: snapshot)
@@ -55,9 +57,33 @@ final class PersonalizedPlanningTests: XCTestCase {
         try restored.validate()
         let option = try XCTUnwrap(restored.options.first)
         XCTAssertEqual(option.days.map(\.weekday), Array(1...7))
-        XCTAssertEqual(option.days.filter { !$0.isRestDay }.map(\.weekday), [1, 3, 5])
-        XCTAssertTrue(option.days[1].isRestDay)
-        XCTAssertFalse(option.days[1].notes.isEmpty)
+        let sessions = option.days.filter { !$0.isRestDay }
+        XCTAssertEqual(sessions.map(\.weekday), [1, 2, 5, 7])
+        XCTAssertEqual(sessions.map(\.title), ["上肢与核心", "下肢力量", "上肢与核心", "下肢力量"])
+        XCTAssertTrue(sessions.allSatisfy { $0.items.count >= 3 && $0.estimatedMinutesUpper <= 25 })
+        XCTAssertTrue(sessions.flatMap(\.items).contains { $0.targetReps == 8 || $0.targetSeconds != nil })
+        XCTAssertTrue(Set(sessions[0].items.map(\.exerciseID)).isDisjoint(with: sessions[3].items.map(\.exerciseID)))
+        var crossed = option
+        crossed.days[1].items = option.days[0].items
+        XCTAssertThrowsError(try crossed.validate(input: input))
+    }
+
+    func testOlderPersonalizedWeekReplaysWithoutBeingReusedAsNewDraft() throws {
+        var session = interview()
+        session.profile.primaryGoal.value = .fatLoss
+        session.profile.weekdays.value = [1, 2, 4, 5]
+        session.profile.equipment.value = [.bodyweight, .dumbbells, .bench]
+        let input = try session.profile.planningInput()
+        let selected = try reply(input)
+        var draft = try PlanningDraft.makePersonalized(profile: session.profile, reply: selected,
+            snapshot: AppSnapshot(interview: session), providerHost: "fixture.invalid", model: "fixture")
+        XCTAssertTrue(draft.isCurrentPersonalizedDraft)
+        draft.options = [try PlannerEngine.synthesize(input: draft.input, choices: selected.choices,
+                                                      preferredExerciseIDs: [], version: PlannerEngine.rulesVersion)]
+        let restored = try JSONDecoder().decode(PlanningDraft.self, from: JSONEncoder().encode(draft))
+        try restored.validate()
+        XCTAssertFalse(restored.isCurrentPersonalizedDraft)
+        XCTAssertEqual(restored.options[0].days.filter { !$0.isRestDay }.count, 2)
     }
 
     func testReplyRejectsMissingPatternInsteadOfLocallyPickingDefault() throws {

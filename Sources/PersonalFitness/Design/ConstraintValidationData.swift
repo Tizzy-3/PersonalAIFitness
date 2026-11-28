@@ -11,6 +11,7 @@ import FitnessCore
     static func makeStore() throws -> TrainingStore {
         let arguments = ProcessInfo.processInfo.arguments
         let captureToday = arguments.contains("--capture-constraint-today")
+        let captureFourDay = arguments.contains("--capture-constraint-four-day")
         let store = try TrainingStore(inMemory: true)
         let date = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         var session = try store.startInterview(at: date.addingTimeInterval(-5))
@@ -21,7 +22,13 @@ import FitnessCore
         session.profile.weekdays = .init(value: Array(1...7), provenance: .stated, confirmedAt: evidence)
         session.profile.minutesPerSession = .init(value: 30, provenance: .stated, confirmedAt: evidence)
         session.profile.equipment = .init(value: [.bodyweight, .dumbbells, .bench, .walkingSpace], provenance: .stated, confirmedAt: evidence)
-        session.profile.restrictions = .init(value: captureToday ? "无" : "周五有固定事务，训练时避开跪姿动作。", provenance: .stated, confirmedAt: evidence)
+        session.profile.restrictions = .init(value: captureToday || captureFourDay ? "无" : "周五有固定事务，训练时避开跪姿动作。", provenance: .stated, confirmedAt: evidence)
+        if captureFourDay {
+            session.profile.primaryGoal = .init(value: .fatLoss, provenance: .stated, confirmedAt: evidence)
+            session.profile.weekdays = .init(value: [1, 2, 4, 5], provenance: .stated, confirmedAt: evidence)
+            session.profile.minutesPerSession = .init(value: 25, provenance: .stated, confirmedAt: evidence)
+            session.profile.equipment = .init(value: [.bodyweight, .dumbbells, .bench], provenance: .stated, confirmedAt: evidence)
+        }
         if captureToday {
             let weekday = (Calendar.current.component(.weekday, from: date) + 5) % 7 + 1
             session.profile.weekdays = .init(value: [weekday], provenance: .stated, confirmedAt: evidence)
@@ -63,7 +70,7 @@ import FitnessCore
             try session.confirmConstraintReview(review, at: date)
         }
         try store.saveInterview(session)
-        if captureToday || arguments.contains("--capture-constraint-draft"), let committed = store.interview {
+        if captureToday || captureFourDay || arguments.contains("--capture-constraint-draft"), let committed = store.interview {
             let input = try committed.profile.planningInput(at: date)
             let pool = try PlannerEngine.candidatePool(input: input)
             let reply = PersonalizedPlanReply(choices: pool.mapValues { $0[0] },

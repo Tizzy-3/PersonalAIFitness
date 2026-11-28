@@ -37,7 +37,7 @@ struct CoachConversationView: View {
 
     private func usableDraftID(in snapshot: AppSnapshot) -> UUID? {
         guard let draft = store.planningDrafts.first(where: {
-            $0.personalization != nil && $0.decision == .pending && $0.matches(snapshot: snapshot)
+            $0.isCurrentPersonalizedDraft && $0.matches(snapshot: snapshot)
         }), let session = snapshot.interview,
         session.planningEligibility(legacyRestrictions: snapshot.profile.restrictions, snapshot: snapshot).canGenerate
         else { return nil }

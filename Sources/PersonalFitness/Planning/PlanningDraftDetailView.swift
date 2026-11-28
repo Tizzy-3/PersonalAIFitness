@@ -113,7 +113,14 @@ struct PlanningDraftDetailView: View {
 
     @ViewBuilder private func plainWeek(_ draft: PlanningDraft) -> some View {
         if let option = draft.options.first(where: { $0.id == selectedID }) ?? draft.options.first {
-            WeeklyScheduleView(option: option, store: store, weekday: $weekday)
+            let requested = draft.personalization?.profile.weekdays.value?.count ?? draft.input.weekdays.count
+            let scheduled = option.days.filter { !$0.isRestDay }.count
+            let reason = draft.input.weekdays.count < requested
+                ? "部分日期需按已确认的运动限制休息。"
+                : "按现有器械和可练动作，其他日期先留给恢复。"
+            WeeklyScheduleView(option: option, store: store, weekday: $weekday,
+                               notice: option.rulesVersion == PlannerEngine.profileRulesVersion && scheduled < requested
+                               ? "你选了 \(requested) 天。\(reason)" : nil)
             if let activity = draft.input.constraintReview?.temporaryActivity,
                let item = try? draft.temporaryActivityItem(),
                let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {

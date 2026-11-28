@@ -216,6 +216,10 @@ public struct PlanningDraft: Identifiable, Codable, Equatable, Sendable {
     public var appliedProgramID: UUID?
     public var personalization: PersonalizationRecord? = nil
 
+    public var isCurrentPersonalizedDraft: Bool {
+        personalization != nil && decision == .pending && options.first?.rulesVersion == PlannerEngine.profileRulesVersion
+    }
+
     public func temporaryActivityItem() throws -> PlanningItem? {
         try input.temporaryActivityItem(preferredID: personalization?.choices["cardio"], minutes: personalization?.gentleMinutes)
     }
@@ -300,7 +304,8 @@ public struct PlanningDraft: Identifiable, Codable, Equatable, Sendable {
             try PersonalizedPlanReply(choices: personalization.choices, explanation: "校验冻结动作选择", limitations: [], gentleMinutes: personalization.gentleMinutes).validate(input: input)
             let replay = try PlannerEngine.synthesize(input: input, choices: personalization.choices,
                                                       preferredExerciseIDs: personalization.profile.preferredExerciseIDs.isUsable
-                                                      ? personalization.profile.preferredExerciseIDs.value ?? [] : [])
+                                                      ? personalization.profile.preferredExerciseIDs.value ?? [] : [],
+                                                      version: options[0].rulesVersion)
             guard options == [replay] else { throw CoreError.invalidInput("个性化计划与保存的AI动作选择不一致。") }
         }
         if let selection { try selection.validate(options: options) }

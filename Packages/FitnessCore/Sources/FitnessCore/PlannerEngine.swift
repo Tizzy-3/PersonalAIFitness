@@ -62,12 +62,15 @@ public enum PlannerEngine {
     public static func validate(option: WeeklyPlanOption, input: PlanningInput) throws {
         try input.validate()
         guard ["equipment-first", "simple-first", profileOptionID].contains(option.id),
-              option.rulesVersion == rulesVersion,
+              option.rulesVersion == rulesVersion || (option.id == profileOptionID && option.rulesVersion == profileRulesVersion),
               option.days.map(\.weekday) == Array(1...7), option.title.count <= 100,
               option.rationale.count <= 20, option.limitations.count <= 20 else {
             throw CoreError.invalidInput("周计划结构、版本或星期安排不符合本地规则。")
         }
-        let activeWeekdays = hasCardioCandidate(input: input) ? input.weekdays : strengthWeekdays(input: input, hasCardio: false)
+        let split = option.rulesVersion == profileRulesVersion ? splitWeekdays(input: input) : []
+        let hasCardio = hasCardioCandidate(input: input)
+        let activeWeekdays = hasCardio ? input.weekdays : option.rulesVersion == profileRulesVersion
+            ? personalizedStrengthWeekdays(input: input, hasCardio: false) : strengthWeekdays(input: input, hasCardio: false)
         var strengthDays: [Int] = []
         for day in option.days {
             guard day.title.count <= 100, day.notes.count <= 10, day.notes.allSatisfy({ $0.count <= 1_000 }) else {
@@ -81,6 +84,14 @@ public enum PlannerEngine {
                 continue
             }
             guard (1...5).contains(day.items.count) else { throw CoreError.invalidInput("本批单日动作数量不符合保守模板。") }
+            if let index = split.firstIndex(of: day.weekday) {
+                let allowed = StrengthSplit(index: index).patterns
+                let patterns = day.items.compactMap { item in movements.first { $0.id == item.exerciseID }?.pattern }
+                guard patterns.count == day.items.count, Set(patterns).count >= 2,
+                      patterns.allSatisfy({ allowed.contains($0) }) else {
+                    throw CoreError.invalidInput("分开的力量日需要覆盖对应的动作组。")
+                }
+            }
             try CoreValidation.unique(day.items.map(\.exerciseID), name: "单日动作 ID")
             var hasStrength = false
             var hasCardio = false
@@ -124,6 +135,7 @@ public enum PlannerEngine {
                 throw CoreError.invalidInput("计划估时不包含完整预算，或已超过可用时间。")
             }
         }
+        if !split.isEmpty { return }
         guard strengthDays.count <= 3 else { throw CoreError.invalidInput("本批每周最多安排3个抗阻校准日。") }
         for pair in strengthDays.enumerated() {
             for other in strengthDays.dropFirst(pair.offset + 1) where cyclicDistance(pair.element, other) < 2 {
