@@ -67,8 +67,10 @@ public enum ExerciseDetails {
     public static func matches(_ exercise: Exercise, query: String) -> Bool {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let detail = details(for: exercise.id)
-        let searchable = ([exercise.name, exercise.englishName, exercise.muscle, exercise.equipment,
-                           detail?.movementPattern ?? ""] + (detail?.aliases ?? []) + (detail?.secondaryMuscles ?? [])).joined(separator: " ")
+        var terms = [exercise.name, exercise.englishName, exercise.muscle, exercise.equipment]
+        if let detail { terms += [detail.movementPattern] + detail.aliases + detail.secondaryMuscles }
+        terms += CommonExerciseCatalog.searchAliases[exercise.id] ?? []
+        let searchable = terms.joined(separator: " ")
         return words.allSatisfy { searchable.localizedCaseInsensitiveContains($0) }
     }
 
@@ -94,6 +96,7 @@ public enum ExerciseDetails {
 
     public static let entries: [String: ExerciseDetail] = {
         var result = legacyEntries.merging(FreeExerciseCatalog.details) { original, _ in original }
+        result.merge(CommonExerciseCatalog.details) { original, _ in original }
         for record in FreeExerciseCatalog.records {
             guard let value = result[record.exerciseID], let media = record.demonstrations.first?.media else { continue }
             result[record.exerciseID] = ExerciseDetail(

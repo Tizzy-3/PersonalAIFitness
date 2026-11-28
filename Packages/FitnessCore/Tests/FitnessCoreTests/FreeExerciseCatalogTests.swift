@@ -37,12 +37,12 @@ final class FreeExerciseCatalogTests: XCTestCase {
 
     func testExisting222DefinitionsSurviveAndOnlyExplicitMappingReusesTheirIDs() throws {
         let legacy = ExerciseCatalog.exercises.filter { $0.id.hasPrefix("builtin.") }
-        XCTAssertEqual(legacy.count, 222)
+        XCTAssertEqual(legacy.count, 222 + CommonExerciseCatalog.exercises.count)
         XCTAssertEqual(FreeExerciseCatalog.records.filter { !$0.isNew }.count, 72)
         XCTAssertEqual(FreeExerciseCatalog.exercises.count, 245)
-        XCTAssertEqual(ExerciseCatalog.exercises.count, 467)
-        XCTAssertEqual(Set(ExerciseCatalog.exercises.map(\.id)).count, 467)
-        XCTAssertEqual(Set(ExerciseCatalog.exercises.map(\.name)).count, 467)
+        XCTAssertEqual(ExerciseCatalog.exercises.count, 467 + CommonExerciseCatalog.exercises.count)
+        XCTAssertEqual(Set(ExerciseCatalog.exercises.map(\.id)).count, ExerciseCatalog.exercises.count)
+        XCTAssertEqual(Set(ExerciseCatalog.exercises.map(\.name)).count, ExerciseCatalog.exercises.count)
         let mapped = try XCTUnwrap(FreeExerciseCatalog.records.first { $0.sourceID == "0025" })
         XCTAssertEqual(mapped.exerciseID, "builtin.barbell-bench-press")
         let bench = try XCTUnwrap(ExerciseCatalog.exercise(id: mapped.exerciseID))

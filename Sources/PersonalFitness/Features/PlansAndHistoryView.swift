@@ -451,7 +451,8 @@ struct SessionDetailView: View {
         case .repetitions:
             return "\(set.loadKG.map { UIInput.number($0) + " kg × " } ?? "")\(set.reps.map(String.init) ?? "—") 次"
         case .duration:
-            return "\(UIInput.number(set.durationSeconds)) 秒"
+            let load = set.loadKG.map { UIInput.number($0) + " kg · " } ?? ""
+            return "\(load)\(UIInput.number(set.durationSeconds)) 秒"
         case .cardio:
             return "\(set.durationSeconds.map { UIInput.duration($0) } ?? "未记录时长")\(set.distanceMeters.map { " · " + UIInput.number($0 / 1_000) + " km" } ?? "")"
         }

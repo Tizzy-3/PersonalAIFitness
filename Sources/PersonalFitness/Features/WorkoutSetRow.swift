@@ -1,6 +1,10 @@
 import SwiftUI
 import FitnessCore
 
+extension Exercise {
+    var recordsTimedLoad: Bool { metric == .duration && kind == .strength && loadConvention != .bodyweight }
+}
+
 struct WorkoutTableHeader: View {
     let exercise: Exercise
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -13,7 +17,7 @@ struct WorkoutTableHeader: View {
                     Text("组").frame(width: 44)
                     Text("上次").frame(minWidth: 38, maxWidth: .infinity, alignment: .leading)
                     Text(exercise.metric == .repetitions ? "重量 kg" : exercise.metric == .cardio ? "分钟" : "秒").frame(width: 56)
-                    Text(exercise.metric == .repetitions ? "次数" : exercise.metric == .cardio ? "距离 km" : "").frame(width: 52)
+                    Text(exercise.metric == .repetitions ? "次数" : exercise.metric == .cardio ? "距离 km" : exercise.recordsTimedLoad ? "重量 kg" : "").frame(width: 52)
                     Text("完成").frame(width: 44)
                 }
             }
@@ -36,7 +40,7 @@ struct SetInputDraft: Equatable {
             second = set.reps.map(String.init) ?? ""
         case .duration:
             first = UIInput.number(set.durationSeconds)
-            second = ""
+            second = exercise.recordsTimedLoad ? UIInput.number(set.loadKG) : ""
         case .cardio:
             first = UIInput.number(set.durationSeconds.map { $0 / 60 })
             second = UIInput.number(set.distanceMeters.map { $0 / 1_000 })
@@ -56,6 +60,9 @@ struct SetInputDraft: Equatable {
             result.reps = try UIInput.integer(second, label: "次数")
         case .duration:
             result.durationSeconds = try UIInput.double(first, label: "持续秒数")
+            if exercise.recordsTimedLoad {
+                result.loadKG = try UIInput.double(second, label: "重量")
+            }
         case .cardio:
             result.durationSeconds = try UIInput.double(first, label: "运动分钟数").map { $0 * 60 }
             result.distanceMeters = try UIInput.double(second, label: "距离公里数").map { $0 * 1_000 }
@@ -91,7 +98,10 @@ struct WorkoutSetRow: View {
         switch item.exercise.metric {
         case .repetitions:
             return "\(last.loadKG.map { UIInput.number($0) + " × " } ?? "")\(last.reps.map(String.init) ?? "—")"
-        case .duration: return last.durationSeconds.map { UIInput.number($0) + " 秒" } ?? "—"
+        case .duration:
+            let duration = last.durationSeconds.map { UIInput.number($0) + " 秒" } ?? "—"
+            let load = item.exercise.recordsTimedLoad ? last.loadKG.map { UIInput.number($0) + " kg · " } : nil
+            return (load ?? "") + duration
         case .cardio: return last.durationSeconds.map { UIInput.number($0 / 60) + " 分" } ?? "—"
         }
     }
@@ -139,7 +149,7 @@ struct WorkoutSetRow: View {
             Text(previous).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(minWidth: 38, maxWidth: .infinity, alignment: .leading).lineLimit(2)
             firstInput(width: 56)
-            if item.exercise.metric != .duration {
+            if item.exercise.metric != .duration || item.exercise.recordsTimedLoad {
                 numberField(text: $draft.second, label: secondLabel, width: 52, integer: item.exercise.metric == .repetitions)
             } else { Color.clear.frame(width: 52, height: 44).accessibilityHidden(true) }
             completionButton
@@ -162,9 +172,10 @@ struct WorkoutSetRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                     firstInput(width: nil)
                 }.frame(maxWidth: .infinity)
-                if item.exercise.metric != .duration {
+                if item.exercise.metric != .duration || item.exercise.recordsTimedLoad {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(item.exercise.metric == .repetitions ? "次数" : "距离 km").font(.caption).foregroundStyle(.secondary)
+                        Text(item.exercise.metric == .repetitions ? "次数" : item.exercise.recordsTimedLoad ? "重量 kg" : "距离 km")
+                            .font(.caption).foregroundStyle(.secondary)
                         numberField(text: $draft.second, label: secondLabel, width: nil, integer: item.exercise.metric == .repetitions)
                     }.frame(maxWidth: .infinity)
                 }
@@ -227,7 +238,8 @@ struct WorkoutSetRow: View {
     }
 
     private var secondLabel: String {
-        item.exercise.metric == .repetitions ? "第\(number)组次数" : "第\(number)组距离公里"
+        if item.exercise.recordsTimedLoad { return "第\(number)组重量" }
+        return item.exercise.metric == .repetitions ? "第\(number)组次数" : "第\(number)组距离公里"
     }
 
     @ViewBuilder

@@ -47,7 +47,7 @@ struct RootView: View {
         if arguments.contains("--capture-history") { _selectedTab = State(initialValue: 1) }
         // The exercise library is no longer a tab; CI opens it directly so the screenshot coverage
         // stays intact.
-        _captureLibrary = State(initialValue: arguments.contains("--capture-library"))
+        _captureLibrary = State(initialValue: arguments.contains("--capture-library") || arguments.contains("--capture-common-exercise"))
         #endif
     }
 
@@ -101,7 +101,18 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $captureLibrary) {
-            NavigationStack { ExerciseLibraryView(store: store) }
+            NavigationStack {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--capture-common-exercise"),
+                   let exercise = ExerciseCatalog.exercise(id: "builtin.treadmill-incline-walking") {
+                    ExerciseDetailView(exercise: exercise, store: store)
+                } else {
+                    ExerciseLibraryView(store: store)
+                }
+                #else
+                ExerciseLibraryView(store: store)
+                #endif
+            }
         }
         .sheet(isPresented: $captureConstraintReview) {
             NavigationStack {

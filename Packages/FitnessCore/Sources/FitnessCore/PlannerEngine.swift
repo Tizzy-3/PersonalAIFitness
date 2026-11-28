@@ -3,7 +3,9 @@ import Foundation
 /// Small versioned calibration templates. AI may select an option, never create these quantities.
 public enum PlannerEngine {
     public static let rulesVersion = "starter-week-1"
-    public static let catalogVersion = ExerciseCatalog.version
+    // This identifies the planning whitelist frozen into earlier weeks. The browseable library
+    // can add other movements without changing the exact replay of those plans.
+    public static let catalogVersion = "2026.10.28.3"
     public static let timingVersion = "starter-time-1"
 
     enum Pattern: String { case squat, hinge, push, pull, core, cardio }

@@ -48,6 +48,25 @@ final class ExerciseLibraryTests: XCTestCase {
         XCTAssertTrue(ExerciseDetails.matches(row, query: " \n "))
     }
 
+    func testCommonExercisesAreSearchableAndKeepTheirRecordingUnits() throws {
+        let incline = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.treadmill-incline-walking"))
+        XCTAssertTrue(ExerciseDetails.matches(incline, query: "爬坡走 跑步机"))
+        XCTAssertEqual(incline.metric, .cardio)
+        let beltSquat = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.belt-squat"))
+        XCTAssertTrue(ExerciseDetails.matches(beltSquat, query: "腰带蹲"))
+        XCTAssertEqual(beltSquat.loadConvention, .total)
+        let carry = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.dumbbell-suitcase-carry"))
+        XCTAssertTrue(ExerciseDetails.matches(carry, query: "单侧农夫行走"))
+        XCTAssertEqual(carry.metric, .duration)
+        XCTAssertEqual(carry.loadConvention, .perHand)
+        let row = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.seated-cable-row"))
+        XCTAssertTrue(ExerciseDetails.matches(row, query: "坐姿划船机"))
+        let accessory = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.band-clamshell"))
+        XCTAssertTrue(ExerciseDetails.matches(accessory, query: "弹力带 蚌式"))
+        XCTAssertNil(ExerciseDetails.details(for: accessory.id)?.media)
+        XCTAssertEqual(PlannerEngine.catalogVersion, "2026.10.28.3")
+    }
+
     func testMediaHasSpecificCreditsAndSafeLocalFilenames() throws {
         var videos = 0
         for detail in ExerciseDetails.entries.values {

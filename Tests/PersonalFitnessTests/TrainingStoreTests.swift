@@ -3,6 +3,20 @@ import FitnessCore
 @testable import PersonalFitness
 
 final class TrainingStoreTests: XCTestCase {
+    func testTimedLoadedCarryCanRecordDurationAndOptionalWeight() throws {
+        let exercise = try XCTUnwrap(ExerciseCatalog.exercise(id: "builtin.dumbbell-suitcase-carry"))
+        let initial = LoggedSet(loadKG: 8, durationSeconds: 30)
+        var draft = SetInputDraft(initial, exercise: exercise)
+        XCTAssertEqual(draft.second, "8")
+        draft.first = "40"
+        draft.second = "12"
+        let edited = try draft.applying(to: initial, exercise: exercise)
+        XCTAssertEqual(edited.durationSeconds, 40)
+        XCTAssertEqual(edited.loadKG, 12)
+        draft.second = ""
+        XCTAssertNil(try draft.applying(to: edited, exercise: exercise).loadKG)
+    }
+
     @MainActor
     func testNewStoreContainsNoInventedUserHistory() throws {
         let store = try TrainingStore(inMemory: true)
