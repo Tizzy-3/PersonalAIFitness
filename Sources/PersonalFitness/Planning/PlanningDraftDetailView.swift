@@ -21,6 +21,7 @@ struct PlanningDraftDetailView: View {
     @State private var issue: String?
     @State private var status: String?
     @State private var showingDetails = false
+    @State private var weekday = 1
 
     private var draft: PlanningDraft? { unsavedDraft ?? store.planningDrafts.first { $0.id == draftID } }
     private var selectedID: String? { chosenOptionID ?? draft?.selection?.optionID }
@@ -39,7 +40,10 @@ struct PlanningDraftDetailView: View {
                 }
                 if draft.decision == .pending, draft.personalization == nil { requestActions(draft) }
                 if draft.personalization == nil { candidateSections(draft) }
-                if draft.decision == .pending { confirmationSection(draft) }
+                if draft.decision == .pending {
+                    if draft.personalization != nil { personalizedActions(draft) }
+                    else { confirmationSection(draft) }
+                }
                 else if let programID = draft.appliedProgramID {
                     Section {
                         Label("你已确认此周计划", systemImage: "checkmark.circle")
@@ -54,12 +58,31 @@ struct PlanningDraftDetailView: View {
                 if showingDetails {
                     overview(draft)
                     if let selection = draft.selection { modelSelection(selection, draft: draft) }
+                    if draft.personalization != nil, let option = draft.options.first {
+                        Section("计划说明") {
+                            ForEach(Array(option.limitations.enumerated()), id: \.offset) { _, text in
+                                Text(text)
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    }
                 }
             } else {
                 ContentUnavailableView("找不到这份计划草案", systemImage: "doc.questionmark")
             }
         }
-        .navigationTitle(draft?.decision == .pending ? "你的第一周" : "计划记录").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(draft?.decision == .pending ? "本周计划" : "计划记录").navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if let draft, draft.personalization != nil, draft.decision == .pending {
+                Button("确认并启用计划") { confirming = true }
+                    .buttonStyle(TrainingActionButtonStyle())
+                    .disabled(!mayConfirm(draft))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(FitnessTheme.canvas)
+            }
+        }
         .sheet(item: $prepared) { prepared in
             NavigationStack { PlannerConsentView(prepared: prepared, send: { send(prepared) }) }
         }
@@ -73,47 +96,24 @@ struct PlanningDraftDetailView: View {
         .fitnessError($issue)
     }
 
+    private func personalizedActions(_ draft: PlanningDraft) -> some View {
+        Section {
+            if !isFresh(draft) {
+                Text("资料或训练记录有变化，请生成新的草案。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if store.activeSession != nil {
+                Text("请先结束当前训练，再启用新计划。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("放弃这份草案", role: .destructive) { reject() }
+                .disabled(request != nil || unsavedDraft != nil)
+        }
+    }
+
     @ViewBuilder private func plainWeek(_ draft: PlanningDraft) -> some View {
         if let option = draft.options.first(where: { $0.id == selectedID }) ?? draft.options.first {
-            Section {
-                Text(option.title).font(.title3.bold())
-                Text("先看看这一周。你点确认以后，才会成为当前计划。")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            ForEach(option.days) { day in
-                Section("\(PlanningDisplay.weekday(day.weekday)) · \(day.isRestDay ? "休息" : day.title)") {
-                    if day.isRestDay {
-                        Label("今天不安排正式训练", systemImage: "moon.zzz").foregroundStyle(.secondary)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text("约 \(day.estimatedMinutesLower)–\(day.estimatedMinutesUpper) 分钟")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let kcal = dayCalories(day) {
-                                Text("\(kcal) 千卡").font(.caption.weight(.medium))
-                                    .foregroundStyle(FitnessTheme.accent)
-                                Text("估算").font(.caption2).foregroundStyle(.tertiary)
-                            }
-                        }
-                        ForEach(Array(day.items.enumerated()), id: \.offset) { _, item in
-                            if let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {
-                                NavigationLink { ExerciseDetailView(exercise: exercise, store: store) } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ExerciseListLabel(exercise: exercise)
-                                        Text("\(PlanningDisplay.target(item)) · 休息 \(UIInput.number(item.restSeconds)) 秒")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        ForEach(Array(item.notes.enumerated()), id: \.offset) { _, note in
-                                            Text(note).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ForEach(Array(day.notes.enumerated()), id: \.offset) { _, note in
-                        Text(note).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            WeeklyScheduleView(option: option, store: store, weekday: $weekday)
             if let activity = draft.input.constraintReview?.temporaryActivity,
                let item = try? draft.temporaryActivityItem(),
                let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {
@@ -124,10 +124,6 @@ struct PlanningDraftDetailView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section {
-                Text("初次重量从能控制动作的轻重量开始。")
-                ForEach(Array(option.limitations.enumerated()), id: \.offset) { _, text in Text(text) }
-            }.font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -198,25 +194,6 @@ struct PlanningDraftDetailView: View {
             Text("全部候选都需本人核对。预计时间是区间，初次重量需按技术和能力校准；这里没有虚构的最优公斤数。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-    }
-
-    /// Calories for one planned day. Nil when the body weight is unknown, so the plan never shows a
-    /// number it cannot support.
-    private func dayCalories(_ day: PlanningDay) -> Int? {
-        let weight = CalorieEstimator.bodyWeightKG(store.interview?.profile ?? StructuredProfile())
-        guard let weight else { return nil }
-        var total = 0
-        var any = false
-        for item in day.items {
-            guard let exercise = ExerciseCatalog.exercise(id: item.exerciseID) else { continue }
-            if let value = CalorieEstimator.estimate(exercise: exercise, sets: item.setCount,
-                                                    targetReps: item.targetReps,
-                                                    targetSeconds: item.targetSeconds,
-                                                    restSeconds: item.restSeconds, weightKG: weight) {
-                total += value; any = true
-            }
-        }
-        return any ? total : nil
     }
 
     private func confirmationSection(_ draft: PlanningDraft) -> some View {

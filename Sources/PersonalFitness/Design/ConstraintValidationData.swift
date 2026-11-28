@@ -9,6 +9,8 @@ import FitnessCore
     }
 
     static func makeStore() throws -> TrainingStore {
+        let arguments = ProcessInfo.processInfo.arguments
+        let captureToday = arguments.contains("--capture-constraint-today")
         let store = try TrainingStore(inMemory: true)
         let date = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
         var session = try store.startInterview(at: date.addingTimeInterval(-5))
@@ -19,7 +21,11 @@ import FitnessCore
         session.profile.weekdays = .init(value: Array(1...7), provenance: .stated, confirmedAt: evidence)
         session.profile.minutesPerSession = .init(value: 30, provenance: .stated, confirmedAt: evidence)
         session.profile.equipment = .init(value: [.bodyweight, .dumbbells, .bench, .walkingSpace], provenance: .stated, confirmedAt: evidence)
-        session.profile.restrictions = .init(value: "周五有固定事务，训练时避开跪姿动作。", provenance: .stated, confirmedAt: evidence)
+        session.profile.restrictions = .init(value: captureToday ? "无" : "周五有固定事务，训练时避开跪姿动作。", provenance: .stated, confirmedAt: evidence)
+        if captureToday {
+            let weekday = (Calendar.current.component(.weekday, from: date) + 5) % 7 + 1
+            session.profile.weekdays = .init(value: [weekday], provenance: .stated, confirmedAt: evidence)
+        }
         session.phase = .awaitingReview
         if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--capture-constraint-deferred") }) {
             var chat = ConstraintChatSession(sourceText: session.profile.restrictions.value!, legacySourceText: store.profile.restrictions)
@@ -57,7 +63,7 @@ import FitnessCore
             try session.confirmConstraintReview(review, at: date)
         }
         try store.saveInterview(session)
-        if ProcessInfo.processInfo.arguments.contains("--capture-constraint-draft"), let committed = store.interview {
+        if captureToday || arguments.contains("--capture-constraint-draft"), let committed = store.interview {
             let input = try committed.profile.planningInput(at: date)
             let pool = try PlannerEngine.candidatePool(input: input)
             let reply = PersonalizedPlanReply(choices: pool.mapValues { $0[0] },
@@ -65,6 +71,9 @@ import FitnessCore
             let draft = try PlanningDraft.makePersonalized(profile: committed.profile, reply: reply,
                 snapshot: store.snapshot(), providerHost: "example.test", model: "isolated-ui-fixture", at: date)
             try store.savePlanningDraft(draft)
+            if captureToday {
+                _ = try store.confirmWeeklyProgram(draftID: draft.id, optionID: PlannerEngine.profileOptionID, at: date)
+            }
         }
         return store
     }

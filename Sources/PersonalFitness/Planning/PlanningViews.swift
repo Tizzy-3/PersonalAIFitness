@@ -10,9 +10,114 @@ enum PlanningDisplay {
         switch value { case .pending: return "待确认"; case .accepted: return "已生效"; case .rejected: return "已拒绝" }
     }
     static func target(_ item: PlanningItem) -> String {
-        if let reps = item.targetReps { return "\(item.setCount) 组 × \(reps) 次" }
-        if let seconds = item.targetSeconds { return "\(item.setCount) 组 × \(UIInput.number(seconds)) 秒" }
-        return "\(item.setCount) 组 · 目标未知"
+        target(sets: item.setCount, reps: item.targetReps, seconds: item.targetSeconds)
+    }
+    static func target(sets: Int, reps: Int?, seconds: Double?) -> String {
+        if let reps { return "\(sets) 组 × \(reps) 次" }
+        if let seconds {
+            let duration = seconds >= 60 && seconds.truncatingRemainder(dividingBy: 60) == 0
+                ? "\(UIInput.number(seconds / 60)) 分钟" : "\(UIInput.number(seconds)) 秒"
+            return sets == 1 ? duration : "\(sets) 组 × \(duration)"
+        }
+        return "\(sets) 组"
+    }
+}
+
+@MainActor
+struct WeeklyScheduleView: View {
+    let option: WeeklyPlanOption
+    let store: TrainingStore
+    @Binding var weekday: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 13) {
+                Text(option.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("\(option.days.filter { !$0.isRestDay }.count) 个训练日")
+                    .font(.subheadline).foregroundStyle(FitnessTheme.muted)
+                if typeSize.isAccessibilitySize {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) { dayButtons }
+                } else {
+                    HStack(spacing: 4) { dayButtons }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        if let day = option.days.first(where: { $0.weekday == weekday }) {
+            Section {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(day.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    if !day.isRestDay {
+                        Text("\(day.items.count) 个动作 · 约 \(day.estimatedMinutesLower)–\(day.estimatedMinutesUpper) 分钟")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+                ForEach(day.items, id: \.exerciseID) { item in
+                    if let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {
+                        NavigationLink { ExerciseDetailView(exercise: exercise, store: store) } label: {
+                            HStack(spacing: 10) {
+                                ExerciseTile(exercise: exercise, size: 46)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(exercise.name).font(.body.weight(.semibold))
+                                    Text(PlanningDisplay.target(item) + (item.restSeconds > 0 ? " · 休息 \(UIInput.number(item.restSeconds)) 秒" : ""))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+                if !day.notes.isEmpty || day.items.contains(where: { !$0.notes.isEmpty }) {
+                    DisclosureGroup("当天训练提示") {
+                        let common = day.items.first?.notes.filter { note in
+                            day.items.allSatisfy { $0.notes.contains(note) }
+                        } ?? []
+                        ForEach(Array(day.notes.enumerated()), id: \.offset) { _, note in
+                            Text(note).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(common.enumerated()), id: \.offset) { _, note in
+                            Text(note).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        ForEach(day.items, id: \.exerciseID) { item in
+                            let specific = item.notes.filter { !common.contains($0) }
+                            if !specific.isEmpty, let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {
+                                Text(exercise.name).font(.subheadline.weight(.semibold))
+                                ForEach(Array(specific.enumerated()), id: \.offset) { _, note in
+                                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text(PlanningDisplay.weekday(day.weekday))
+            }
+            .id(day.weekday)
+        }
+    }
+
+    private var dayButtons: some View {
+        ForEach(option.days) { day in
+            let selected = day.weekday == weekday
+            Button {
+                weekday = day.weekday
+            } label: {
+                VStack(spacing: 4) {
+                    Text(String(PlanningDisplay.weekday(day.weekday).suffix(1)))
+                        .font(.subheadline.weight(.semibold))
+                    Image(systemName: day.isRestDay ? "moon" : "bolt.fill").font(.caption2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.vertical, 4)
+                .foregroundStyle(selected ? .white : FitnessTheme.ink)
+                .background(selected ? FitnessTheme.trainingPanel : FitnessTheme.sunken, in: RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("\(PlanningDisplay.weekday(day.weekday))，\(day.title)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 }
 
@@ -20,34 +125,14 @@ enum PlanningDisplay {
 struct WeeklyOptionView: View {
     let option: WeeklyPlanOption
     let store: TrainingStore
+    @State private var weekday = 1
 
     var body: some View {
         List {
+            WeeklyScheduleView(option: option, store: store, weekday: $weekday)
             Section("方案依据") {
                 ForEach(Array(option.rationale.enumerated()), id: \.offset) { _, text in Text(text) }
                 Text("规则版本：\(option.rulesVersion)").font(.caption.monospaced()).foregroundStyle(.secondary)
-            }
-            ForEach(option.days) { day in
-                Section {
-                    if day.isRestDay {
-                        Label("没有安排正式训练", systemImage: "moon.zzz").foregroundStyle(.secondary)
-                    } else {
-                        LabeledContent("预计用时", value: "\(day.estimatedMinutesLower)–\(day.estimatedMinutesUpper) 分钟")
-                        ForEach(Array(day.items.enumerated()), id: \.offset) { _, item in
-                            if let exercise = ExerciseCatalog.exercise(id: item.exerciseID) {
-                                NavigationLink { ExerciseDetailView(exercise: exercise, store: store) } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ExerciseListLabel(exercise: exercise)
-                                        Text("\(PlanningDisplay.target(item)) · 休息 \(UIInput.number(item.restSeconds)) 秒")
-                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        ForEach(Array(item.notes.enumerated()), id: \.offset) { _, note in Text(note).font(.caption).foregroundStyle(.secondary) }
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    ForEach(Array(day.notes.enumerated()), id: \.offset) { _, note in Text(note).font(.footnote).foregroundStyle(.secondary) }
-                } header: { Text("\(PlanningDisplay.weekday(day.weekday)) · \(day.title)") }
             }
             Section("限制与未知") {
                 ForEach(Array(option.limitations.enumerated()), id: \.offset) { _, text in Text(text) }
@@ -67,12 +152,22 @@ struct WeeklyProgramDetailView: View {
     @State private var preWorkoutPlan: PlanVersion?
     @State private var pendingWorkoutID: UUID?
     @State private var issue: String?
+    @State private var weekday = (Calendar.current.component(.weekday, from: .now) + 5) % 7 + 1
 
     private var program: WeeklyProgram? { store.weeklyPrograms.first { $0.id == programID } }
 
     var body: some View {
         List {
             if let program, let option = program.selectedOption {
+                WeeklyScheduleView(option: option, store: store, weekday: $weekday)
+                if let day = option.days.first(where: { $0.weekday == weekday }), !day.isRestDay {
+                    Section {
+                        Button("开始\(PlanningDisplay.weekday(day.weekday))的训练", systemImage: "play.fill") {
+                            start(day: day, program: program)
+                        }
+                        .disabled(store.activeSession != nil || !store.visibleWeeklyPrograms.contains(where: { $0.id == programID }))
+                    }
+                }
                 if let review = program.draft.input.constraintReview {
                     PlanningConstraintSummary(review: review)
                 }
@@ -90,7 +185,6 @@ struct WeeklyProgramDetailView: View {
                         Text("以上是模型解释，实际动作和剂量以已确认的规则方案为准。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    NavigationLink { WeeklyOptionView(option: option, store: store) } label: { Label("查看完整动作、休息与依据", systemImage: "list.bullet.rectangle") }
                     if !store.visibleWeeklyPrograms.contains(where: { $0.id == programID }) {
                         Text("此周计划已删除，当前仅供查看。训练历史保留；需要重新使用时，先在已删除计划中恢复。")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -119,24 +213,6 @@ struct WeeklyProgramDetailView: View {
                         }.disabled(store.activeSession != nil)
                     }
                 }
-                ForEach(option.days) { day in
-                    Section {
-                        if day.isRestDay { Text("休息 / 自主轻量日常活动").foregroundStyle(.secondary) }
-                        else {
-                            Text("\(day.items.count) 个动作 · 预计 \(day.estimatedMinutesLower)–\(day.estimatedMinutesUpper) 分钟")
-                                .font(.subheadline)
-                            ForEach(Array(day.items.enumerated()), id: \.offset) { _, item in
-                                HStack {
-                                    Text(ExerciseCatalog.exercise(id: item.exerciseID)?.name ?? "未知动作")
-                                    Spacer()
-                                    Text(PlanningDisplay.target(item)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                }
-                            }
-                            Button("开始\(PlanningDisplay.weekday(day.weekday))这次训练", systemImage: "play.fill") { start(day: day, program: program) }
-                                .disabled(store.activeSession != nil || !store.visibleWeeklyPrograms.contains(where: { $0.id == programID }))
-                        }
-                    } header: { Text("\(PlanningDisplay.weekday(day.weekday)) · \(day.title)") }
-                }
                 Section("适用范围") {
                     Text("这是每周重复的保守起步安排，不是已经完成长期自动进阶、周期减量或身体恢复评估。需要修改时应重新生成草案并确认；已有训练历史保留。")
                     Text("从此页点击某天表示明确选择该次训练，日历不相同时也不会偷偷移动排期。")
@@ -145,7 +221,7 @@ struct WeeklyProgramDetailView: View {
                 ContentUnavailableView("没有找到周计划", systemImage: "calendar.badge.exclamationmark")
             }
         }
-        .navigationTitle("每周安排").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("本周计划").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $workoutID) { id in WorkoutView(store: store, sessionID: id) }
         .sheet(item: $preWorkoutPlan, onDismiss: {
             if let id = pendingWorkoutID { pendingWorkoutID = nil; show(id) }

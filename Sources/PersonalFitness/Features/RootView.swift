@@ -59,8 +59,7 @@ struct RootView: View {
             NavigationStack {
                 TodayView(store: store, openWorkout: { workout = WorkoutRoute(id: $0) },
                           editPlan: { planEditor = PlanEditorRoute(plan: $0) },
-                          openSettings: { settings = true },
-                          openCoach: { selectedTab = 2 })
+                          openSettings: { settings = true })
             }
             .tabItem { Label("今天", systemImage: "house") }.tag(0)
             NavigationStack {

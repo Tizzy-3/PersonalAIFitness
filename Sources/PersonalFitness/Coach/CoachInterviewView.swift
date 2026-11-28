@@ -19,6 +19,9 @@ struct CoachInterviewView: View {
     @State private var formatDiagnostic: String?
     @State private var reviewingEarly = false
     private let continueInDepth: Bool
+    private let prepareFirstWeek: Bool
+    @State private var attemptedAutomaticPlan = false
+    @State private var isGeneratingPlan = false
     @State private var lastQuestionScope: InterviewAPI.Scope = .essentials
     @State private var guidanceStarted = false
     @State private var clarifyingLimits = false
@@ -26,9 +29,10 @@ struct CoachInterviewView: View {
     @State private var restrictionText = ""
     @State private var planAfterSkipping = false
 
-    init(store: TrainingStore, continueInDepth: Bool = false) {
+    init(store: TrainingStore, continueInDepth: Bool = false, prepareFirstWeek: Bool = false) {
         self.store = store
         self.continueInDepth = continueInDepth
+        self.prepareFirstWeek = prepareFirstWeek
     }
 
     var body: some View {
@@ -37,7 +41,7 @@ struct CoachInterviewView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if configuration == nil { availabilitySection }
                     if request != nil {
-                        HStack { ProgressView(); Text("教练正在根据已有资料思考…").font(.footnote)
+                        HStack { ProgressView(); Text(isGeneratingPlan ? "正在安排一周训练…" : "教练正在整理你的回答…").font(.footnote)
                             Spacer(); Button("取消") { request?.cancel() }.frame(minHeight: 44) }
                     }
                     if let session {
@@ -102,7 +106,7 @@ struct CoachInterviewView: View {
             if let session {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(planHint(session)).font(.caption).foregroundStyle(.secondary)
-                    Button(request != nil ? "教练正在处理…" : nextStep() == .confirmMissingRestrictions ? "补充运动限制" : "生成训练计划") { requestPlan() }
+                    Button(request != nil ? "教练正在处理…" : nextStep() == .confirmMissingRestrictions ? "补充运动限制" : "生成一周计划") { requestPlan() }
                         .buttonStyle(FitnessPrimaryButtonStyle())
                         .disabled(request != nil || (configuration == nil && nextStep() != .confirmMissingRestrictions) || unsavedPlan != nil)
                 }.padding(16).background(FitnessTheme.surface)
@@ -369,10 +373,8 @@ struct CoachInterviewView: View {
                 }
             }
             if eligibility.canGenerate {
-                Text("点下面按钮，会把已确认档案、你的原话和本地训练摘要发给你设置的 AI。计划需你最后确认。")
+                Text("教练会用你的档案、补充内容和训练摘要制定草案。")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("点下方“生成训练计划”即可，不用再自己补话题。")
-                    .font(.subheadline)
                 Button("再细聊一轮") { Task { await askNext(scope: .details) } }
                     .frame(minHeight: 44)
                     .disabled(request != nil || configuration == nil || !session.canContinueInterview)
@@ -459,8 +461,25 @@ struct CoachInterviewView: View {
         switch nextStep() {
         case .askCoach: Task { await askNext() }
         case .clarifyLimits: clarifyingLimits = true
+        case .readyForPlan: generateFirstWeekWhenReady()
         default: break
         }
+    }
+
+    private func generateFirstWeekWhenReady() {
+        guard prepareFirstWeek, !attemptedAutomaticPlan, !continueInDepth, request == nil,
+              let session = store.interview, let configuration, nextStep() == .readyForPlan else { return }
+        attemptedAutomaticPlan = true
+        do {
+            let snapshot = try store.snapshot()
+            if let draft = store.planningDrafts.first(where: {
+                $0.personalization != nil && $0.decision == .pending && $0.matches(snapshot: snapshot)
+            }) {
+                draftRoute = InterviewDraftRoute(id: draft.id)
+            } else if try AIKeychain.load(for: configuration) != nil {
+                generatePlan(session)
+            }
+        } catch { issue = error.localizedDescription }
     }
 
     private func prepare() async {
@@ -477,7 +496,7 @@ struct CoachInterviewView: View {
                 if step == .clarifyLimits { clarifyingLimits = true }
                 else if step.shouldAskOnEntry(continueInDepth: continueInDepth) {
                     await askNext(scope: step == .readyForPlan ? .details : .essentials)
-                }
+                } else if step == .readyForPlan { generateFirstWeekWhenReady() }
             }
         } catch {
             issue = error.localizedDescription
@@ -537,6 +556,7 @@ struct CoachInterviewView: View {
             }
         }
         await request?.value
+        if scope == .essentials, !Task.isCancelled, issue == nil { generateFirstWeekWhenReady() }
     }
 
     private func submitAnswers() {
@@ -560,6 +580,7 @@ struct CoachInterviewView: View {
             try current.confirmInference(topic, accept: accept)
             try store.saveInterview(current)
             session = store.interview
+            generateFirstWeekWhenReady()
         } catch {
             issue = error.localizedDescription
         }
@@ -606,8 +627,9 @@ struct CoachInterviewView: View {
 
     private func sendPlan(_ prepared: PreparedPersonalizedPlan) {
         guard request == nil else { return }
+        isGeneratingPlan = true
         request = Task {
-            defer { request = nil }
+            defer { request = nil; isGeneratingPlan = false }
             do {
                 guard let key = try AIKeychain.load(for: prepared.configuration) else {
                     throw CoachClientError.configuration("当前服务没有本机密钥，请先在接口设置中填写。")

@@ -50,6 +50,7 @@ enum FitnessTheme {
 
     static let success = teal
     static let cover = adaptive(0x8B5A3C, 0x4A3327)
+    static let trainingPanel = Color(red: 0.10, green: 0.23, blue: 0.20)
 
     // MARK: - Shape and depth
 
@@ -89,6 +90,27 @@ enum FitnessTheme {
                            green: CGFloat((value >> 8) & 255) / 255,
                            blue: CGFloat(value & 255) / 255, alpha: 1)
         })
+    }
+}
+
+struct TrainingActionButtonStyle: ButtonStyle {
+    var inPanel: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(inPanel: Bool = false) {
+        self.inPanel = inPanel
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(inPanel ? FitnessTheme.trainingPanel : .white)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(inPanel ? Color.white : FitnessTheme.trainingPanel, in: RoundedRectangle(cornerRadius: 13))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }
 
